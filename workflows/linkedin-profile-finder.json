@@ -1,0 +1,148 @@
+{
+  "id": "tecLinkedInFind1",
+  "name": "TEC - LinkedIn Profile Finder (dashboard)",
+  "nodes": [
+    {
+      "id": "5c0c6f0e-6f0b-4a53-9d53-7d1f2c1b8a10",
+      "name": "Request from dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b0a6a7d2-8f0e-4c0d-9d0a-2b8f0c7e4f55",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tec-linkedin-profiles",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tecDashSecret001",
+          "name": "TEC - Dashboard secret"
+        }
+      }
+    },
+    {
+      "id": "61186ef9-731a-438b-8809-a56fff7fdde1",
+      "name": "Validate and deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// The dashboard already checked these links. They are checked again before any money is spent.\nconst { urls, consent } = $input.first().json.body ?? {};\nif (consent !== 'Yes') throw new Error('Stop: consent was not confirmed.');\nconst queries = [...new Set(Array.isArray(urls) ? urls : [])];\nif (!queries.length || queries.length > 20) throw new Error('Send 1 to 20 profile links.');\nif (!queries.every(q => typeof q === 'string' && /^https:\\/\\/www\\.linkedin\\.com\\/in\\/[a-z0-9_%.-]{2,450}$/i.test(q))) throw new Error('A link is not a LinkedIn profile.');\nreturn [{ json: { queries, profileScraperMode: 'Profile details no email ($4 per 1k)', maxUsd: Number((queries.length * 0.004 + 0.001).toFixed(3)) } }];"
+      }
+    },
+    {
+      "id": "9a7ed1f1-7291-40e5-8897-1dbb8643490a",
+      "name": "Fetch profiles with HarvestAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/harvestapi~linkedin-profile-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ queries: $json.queries, profileScraperMode: $json.profileScraperMode }) }}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "={{ $json.maxUsd }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tecApifyToken001",
+          "name": "TEC - Apify token"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "0d1723cc-c316-4efe-9344-7d68d758fdd1",
+      "name": "Keep authorized professional fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Only professional fields are kept. Email, phone, photo and related people are dropped here.\nconst { queries } = $('Validate and deduplicate').first().json;\nconst { statusCode, body } = $input.first().json;\nconst stop = (message, charged) => [{ json: { ok: false, message, charged } }];\nif (!statusCode) return stop('Apify did not answer in time.', true);\nif (!Array.isArray(body)) {\n  if (statusCode === 401 || statusCode === 403) return stop('Apify refused the token. Update APIFY_TOKEN in .env and run setup-linkedin.cmd again.', false);\n  if (statusCode === 402) return stop('Your Apify account has no credit left for this.', false);\n  if (statusCode === 404) return stop('The LinkedIn actor is no longer available on Apify.', false);\n  if (statusCode === 429) return stop('Apify is busy. Try again in a minute.', false);\n  if (statusCode === 400 && body?.error?.type === 'invalid-input') return stop('Apify did not accept the request.', false);\n  return stop('Apify reported an error (' + statusCode + ').', true);\n}\nconst txt = v => typeof v === 'string' ? v : '';\nconst list = v => Array.isArray(v) ? v : [];\n// Results are matched by link, so one person's details can never be saved under another person.\nconst key = v => { const m = /^https?:\\/\\/(?:[a-z]+\\.)?linkedin\\.com\\/in\\/([^/?#]+)/i.exec(txt(v)); if (!m) return ''; try { return decodeURIComponent(m[1]).normalize('NFC').toLowerCase(); } catch { return ''; } };\nconst found = new Map();\nfor (const p of body) { const k = key(p?.linkedinUrl); if (k && !p.error && (p.firstName || p.lastName)) found.set(k, p); }\nreturn [{ json: { ok: true, profiles: queries.map(url => {\n  const p = found.get(key(url)); if (!p) return { url, found: false };\n  return { url, found: true,\n    fullName: [txt(p.firstName), txt(p.lastName)].filter(Boolean).join(' '), headline: txt(p.headline),\n    company: list(p.currentPosition).map(x => txt(x?.companyName)).filter(Boolean).join('; '), location: txt(p.location?.linkedinText),\n    experience: list(p.experience).map(e => ({ position: txt(e?.position), company: txt(e?.companyName), start: txt(e?.startDate?.text), end: txt(e?.endDate?.text) })),\n    education: list(p.education).map(e => ({ school: txt(e?.schoolName), degree: txt(e?.degree), field: txt(e?.fieldOfStudy) })),\n    skills: Array.isArray(p.skills) ? p.skills.map(s => txt(s?.name ?? s)).filter(Boolean) : txt(p.topSkills).split('•').map(s => s.trim()).filter(Boolean) };\n}) } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Request from dashboard": {
+      "main": [
+        [
+          {
+            "node": "Validate and deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Fetch profiles with HarvestAPI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch profiles with HarvestAPI": {
+      "main": [
+        [
+          {
+            "node": "Keep authorized professional fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

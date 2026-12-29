@@ -1,0 +1,111 @@
+{
+  "name": "TEC - Daily Engineering Job Collection",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "69d33ce8-2208-49cd-9a55-ffbaf0507eed",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f0b89c27-7411-49a1-8f71-0bb572978aba",
+      "name": "Every day at 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:3030/api/collect",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "7cbbf19d-5aed-4ed4-828e-b06aeedb7ecd",
+      "name": "Search five job portals (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        320,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:3030/api/remove-duplicates",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "b5d0c1f2-3c7e-4a55-9a0e-2f6f4f1d7a31",
+      "name": "Remove duplicate jobs from the results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Search five job portals (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every day at 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Search five job portals (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search five job portals (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Remove duplicate jobs from the results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "active": false,
+  "pinData": {}
+}
